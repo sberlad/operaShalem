@@ -12,7 +12,7 @@ The site for [operashalem.com](https://operashalem.com): an [Astro](https://astr
 | `src/components/` | Site nav (with the mobile menu) and footer |
 | `src/styles/` | `global.css` (brand tokens, nav, footer, buttons) and `post.css` (blog posts and policy pages) |
 | `public/` | Copied as-is: images, favicons, `robots.txt`, `_redirects` (old `.html` URLs), `_headers` (security headers) |
-| `worker/index.ts` | Serves the built site and handles `POST /api/contact`, emailing enquiries via [Resend](https://resend.com) |
+| `worker/index.ts` | Serves the built site and handles `POST /api/contact`: spam checks (honeypot, timing, [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/)), then emails the enquiry via [Resend](https://resend.com) |
 
 ## Writing a blog post
 
@@ -53,7 +53,8 @@ One-time setup:
    The sender in `wrangler.jsonc` (`CONTACT_FROM`) must be on that verified domain.
 2. **Worker:** in the Cloudflare dashboard, go to Workers & Pages → Create → Import a repository, choose this GitHub repo and branch.
    Build command `npm run build`, deploy command `npx wrangler deploy`. Every push to that branch then redeploys.
-3. **Secret:** in the Worker's Settings → Variables and Secrets, add `RESEND_API_KEY` as a secret.
+3. **Secrets:** in the Worker's Settings → Variables and Secrets, add `RESEND_API_KEY` and `TURNSTILE_SECRET_KEY` as secrets.
+   The Turnstile widget (Cloudflare dashboard → Turnstile) must list `operashalem.com` and `www.operashalem.com`; its public site key is in `src/pages/index.astro`.
 4. **Domain:** in the Worker's Settings → Domains & Routes, add `operashalem.com` and `www.operashalem.com` as custom domains.
    First delete the existing `A`/`AAAA`/`CNAME` records for `operashalem.com` and `www` that point to IONOS.
    **Do not touch the `MX` and SPF `TXT` records**: email stays at IONOS.
