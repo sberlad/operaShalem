@@ -1,6 +1,9 @@
 ---
 import Base from '../layouts/Base.astro';
 
+// Public key for the Cloudflare Turnstile widget (the secret lives on the Worker)
+const TURNSTILE_SITE_KEY = '0x4AAAAAAGq1s6ELuoZPXiMP';
+
 const structuredData = {
   "@context": "https://schema.org",
   "@type": "PerformingGroup",
@@ -48,6 +51,7 @@ const structuredData = {
   offsetNav={false}
   structuredData={structuredData}
 >
+  <script slot="head" is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <main>
     <section id="home" class="hero">
       <img src="/images/opera-shalem-logo.png" alt="" class="hero-logo" width="500" height="444" fetchpriority="high">
@@ -213,6 +217,13 @@ const structuredData = {
                     <label for="website">Leave this field empty</label>
                     <input type="text" id="website" name="website" tabindex="-1" autocomplete="off">
                 </div>
+
+                <!-- Filled in by the page script when the form loads (timing check) -->
+                <input type="hidden" name="started" value="">
+
+                <!-- Cloudflare Turnstile spam check; usually invisible to visitors -->
+                <div class="cf-turnstile" data-sitekey={TURNSTILE_SITE_KEY} data-size="flexible" data-theme="light"></div>
+                <noscript><p class="form-note">This form needs JavaScript. Please email us at <a href="mailto:info@operashalem.com">info@operashalem.com</a>.</p></noscript>
 
                 <button type="submit" class="submit-btn">Send message</button>
                 <p class="form-privacy">Your message goes directly to the founding team. We use your details only to reply to you. See our <a href="/privacy-policy">Privacy Policy</a>.</p>
@@ -515,6 +526,16 @@ const structuredData = {
         background-color: var(--teal);
     }
 
+    .cf-turnstile {
+        margin-bottom: 1.25rem;
+    }
+
+    .form-note {
+        margin: 0 0 1rem;
+        font-size: 0.95rem;
+        color: var(--royal-blue);
+    }
+
     .form-privacy {
         margin: 1rem 0 0;
         font-size: 0.85rem;
@@ -571,6 +592,12 @@ const structuredData = {
 
   // Contact form: post to the Worker and report the result
   const form = document.getElementById('partnerForm') as HTMLFormElement;
+  const started = form.querySelector<HTMLInputElement>('input[name="started"]')!;
+  started.value = String(Date.now());
+
+  // Turnstile tokens work once, so get a fresh one after every attempt
+  const resetSpamCheck = () => (window as any).turnstile?.reset(form.querySelector('.cf-turnstile'));
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = form.querySelector<HTMLButtonElement>('.submit-btn')!;
@@ -586,10 +613,14 @@ const structuredData = {
       });
       const result = await response.json();
       alert(result.message);
-      if (response.ok && result.success) form.reset();
+      if (response.ok && result.success) {
+        form.reset();
+        started.value = String(Date.now());
+      }
     } catch {
       alert('Failed to send message. Please email us directly at info@operashalem.com');
     } finally {
+      resetSpamCheck();
       button.disabled = false;
       button.textContent = label;
     }

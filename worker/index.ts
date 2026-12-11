@@ -6,8 +6,11 @@ interface Env {
   RESEND_API_KEY: string;
   CONTACT_TO: string;
   CONTACT_FROM: string;
-  // Only set for local testing against a mock; defaults to Resend's API
+  // Cloudflare Turnstile secret; the check is skipped until it is set
+  TURNSTILE_SECRET_KEY?: string;
+  // Only set for local testing against mocks; default to the real APIs
   RESEND_API_URL?: string;
+  TURNSTILE_VERIFY_URL?: string;
 }
 
 const INTERESTS: Record<string, string> = {
@@ -16,6 +19,9 @@ const INTERESTS: Record<string, string> = {
   technology: 'Technology Collaboration',
   general: 'General Inquiry',
 };
+
+// Real people take longer than this to fill in the form; bots usually don't
+const MIN_FILL_MS = 3000;
 
 const SUCCESS = 'Thank you! We will be in touch soon.';
 const FAILURE = 'Failed to send message. Please email us directly at info@operashalem.com';
@@ -54,6 +60,27 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
   // Honeypot: real visitors never see or fill this field
   if (field(form, 'website')) {
     return respond(200, true, SUCCESS);
+  }
+
+  // Set by the page script when the form loads; bots posting directly have none
+  const started = Number(field(form, 'started'));
+  if (!started) {
+    return respond(400, false, 'Please send the form from operashalem.com, or email us at info@operashalem.com');
+  }
+  if (Date.now() - started < MIN_FILL_MS) {
+    // Too fast for a person: pretend it worked so bots learn nothing
+    return respond(200, true, SUCCESS);
+  }
+
+  if (env.TURNSTILE_SECRET_KEY) {
+    const ok = await verifyTurnstile(
+      env,
+      field(form, 'cf-turnstile-response'),
+      request.headers.get('CF-Connecting-IP'),
+    );
+    if (!ok) {
+      return respond(400, false, 'The spam check did not complete. Please try again, or email us at info@operashalem.com');
+    }
   }
 
   // Single-line fields lose line breaks so they can't spill into other email fields
@@ -113,6 +140,26 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
   }
 
   return respond(200, true, SUCCESS);
+}
+
+async function verifyTurnstile(env: Env, token: string, ip: string | null): Promise<boolean> {
+  if (!token) return false;
+  const body = new FormData();
+  body.append('secret', env.TURNSTILE_SECRET_KEY!);
+  body.append('response', token);
+  if (ip) body.append('remoteip', ip);
+  try {
+    const response = await fetch(env.TURNSTILE_VERIFY_URL ?? 'https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body,
+    });
+    const result = (await response.json()) as { success?: boolean; 'error-codes'?: string[] };
+    if (!result.success) console.error('Turnstile rejected the token', result['error-codes']);
+    return result.success === true;
+  } catch (error) {
+    console.error('Could not reach Turnstile', error);
+    return false;
+  }
 }
 
 function field(form: FormData, key: string): string {
